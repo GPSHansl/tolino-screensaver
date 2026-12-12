@@ -25,6 +25,7 @@ class TolinoController:
         self.target = f"{host}:{port}"
         self.screensaver_path = screensaver_path
         self.timeout = timeout
+        self._wifi_lock_ensured = False
 
     def _adb(self, *args: str, check: bool = True) -> str:
         cmd = ["adb", "-s", self.target, *args]
@@ -56,6 +57,19 @@ class TolinoController:
         except Exception:
             pass
 
+    def ensure_wifi_stays_on(self) -> None:
+        """Keep WiFi active during sleep so ADB stays reachable."""
+        if self._wifi_lock_ensured:
+            return
+        # wifi_sleep_policy: 0=default, 1=when plugged in, 2=never sleep
+        self._adb("shell", "settings", "put", "global",
+                  "wifi_sleep_policy", "2", check=False)
+        # Disable WiFi optimization that may disconnect in sleep
+        self._adb("shell", "settings", "put", "global",
+                  "wifi_networks_available_notification_on", "0", check=False)
+        self._wifi_lock_ensured = True
+        logger.info("WiFi sleep policy set to 'never'")
+
     def is_screen_on(self) -> bool:
         try:
             result = self._adb("shell", "dumpsys", "power", check=False)
@@ -85,10 +99,17 @@ class TolinoController:
         logger.info("Image pushed")
 
     def update_screensaver(self, local_image_path: str, max_retries: int = 3) -> bool:
-        """Full cycle: connect -> wake -> push -> sleep -> disconnect."""
+        """Full cycle: connect -> ensure wifi -> wake -> push -> sleep -> disconnect.
+
+        KEYCODE_WAKEUP/SLEEP steuern das gesamte Geraet (CPU + Display),
+        nicht nur das Display. Der Screensaver wird erst beim Einschlafen
+        angezeigt. WiFi-Sleep-Policy wird auf 'never' gesetzt, damit ADB
+        beim naechsten Zyklus erreichbar bleibt.
+        """
         for attempt in range(1, max_retries + 1):
             try:
                 self.connect()
+                self.ensure_wifi_stays_on()
                 self.wake()
                 time.sleep(1)
                 self.push_image(local_image_path)
