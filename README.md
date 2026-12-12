@@ -1,99 +1,122 @@
 # Tolino Screensaver Updater
 
-Aktualisiert automatisch das Screensaver-Bild eines Tolino E-Readers mit einem von Home Assistant generierten Bild.
+Shell-Script das **auf dem Tolino selbst** läuft und periodisch das Screensaver-Bild von Home Assistant aktualisiert.
 
 ## Ablauf
 
-1. Bild von Home Assistant holen (per URL oder Dashboard-Screenshot)
-2. Für E-Ink optimieren (Graustufen, Floyd-Steinberg Dithering, Kontrast)
-3. Per ADB mit dem Tolino verbinden
-4. Display aufwecken → Bild hochladen → Display schlafen legen
+```
+Tolino schläft
+    ↓ (Intervall abgelaufen)
+Wakelock setzen, WiFi einschalten
+    ↓
+Auf WiFi-Verbindung warten
+    ↓
+Neues Bild von Home Assistant herunterladen
+    ↓
+Screensaver-Bild ersetzen
+    ↓
+WiFi ausschalten, Wakelock freigeben
+    ↓
+Tolino schläft weiter (zeigt neues Bild)
+```
+
+WiFi ist nur für wenige Sekunden pro Update aktiv.
 
 ## Voraussetzungen
 
-- **Tolino**: ADB über WiFi aktiviert (Entwickleroptionen → USB-Debugging → `adb tcpip 5555`)
-- **Home Assistant**: Stellt das Screensaver-Bild bereit (z.B. als lokale Datei oder Dashboard-Screenshot)
-- **Docker** (empfohlen) oder Python 3.12+
+- **Tolino**: gerootet, ADB aktiviert
+- **busybox**: auf dem Tolino installiert (für `wget`) — z.B. via F-Droid
+- **Home Assistant**: generiert das Screensaver-Bild und stellt es per HTTP bereit
 
-## Setup
+## Installation
 
 ```bash
-# Konfiguration erstellen
-mkdir -p data
-cp config.example.yaml data/config.yaml
-# config.yaml anpassen: Tolino-IP, HA-URL, Display-Auflösung
+# 1. Repo klonen
+git clone https://github.com/GPSHansl/tolino-screensaver.git
+cd tolino-screensaver/tolino
 
-# Starten
-docker compose up -d
+# 2. config.sh anpassen (IMAGE_URL, SCREENSAVER_PATH, INTERVAL)
+nano config.sh
+
+# 3. Auf den Tolino übertragen (USB oder WiFi)
+chmod +x install.sh
+./install.sh                    # via USB
+./install.sh 192.168.1.100      # via WiFi-ADB
+
+# 4. Testen
+adb shell sh /sdcard/tolino-screensaver/update.sh
+adb shell cat /sdcard/tolino-screensaver/update.log
+
+# 5. Service starten
+adb shell 'nohup sh /sdcard/tolino-screensaver/service.sh > /dev/null 2>&1 &'
 ```
+
+Autostart-Anleitung wird von `install.sh` ausgegeben.
+
+## Akkuverbrauch
+
+WiFi wird nur kurz eingeschaltet (wenige Sekunden pro Update). Zwischen den Updates gibt das Script den Wakelock frei, sodass der Tolino normal schlafen kann.
+
+| Intervall | Geschätzte Akkulaufzeit |
+|---|---|
+| 1 Stunde | 3–5 Tage |
+| 6 Stunden | 1–2 Wochen |
+| 12 Stunden | 2–3 Wochen |
+| Am Ladekabel | unbegrenzt |
 
 ## Konfiguration
 
-Siehe [`config.example.yaml`](config.example.yaml) für alle Optionen.
-
-**Wichtige Einstellungen:**
+Alle Einstellungen in [`tolino/config.sh`](tolino/config.sh):
 
 | Einstellung | Beschreibung |
 |---|---|
-| `tolino.host` | IP-Adresse des Tolino |
-| `tolino.screensaver_path` | Pfad auf dem Tolino für das Screensaver-Bild |
-| `display.width/height` | Auflösung des Tolino-Displays |
-| `image.mode` | `url` (Bild abrufen) oder `screenshot` (Dashboard screenshotten) |
-| `schedule.interval_minutes` | Update-Intervall in Minuten |
+| `IMAGE_URL` | URL zum Screensaver-Bild auf Home Assistant |
+| `HA_TOKEN` | HA Access Token (falls Auth nötig) |
+| `SCREENSAVER_PATH` | Pfad auf dem Tolino für das Screensaver-Bild |
+| `INTERVAL` | Update-Intervall in Sekunden |
+| `WIFI_TIMEOUT` | Max. Wartezeit für WiFi-Verbindung |
 
-**Unterstützte Tolino-Modelle:**
+## Home Assistant Einrichtung
 
-| Modell | Auflösung |
+Das Bild muss von HA generiert und als lokale Datei bereitgestellt werden.
+
+### Option A: Lovelace-Dashboard + Screenshot
+
+HA rendert ein Dashboard als Bild. Siehe [`ha_examples/package.yaml`](ha_examples/package.yaml).
+
+### Option B: Eigenes HTML-Template
+
+Nutze [`templates/screensaver.html`](templates/screensaver.html) als Vorlage und passe es an deine Entitäten an.
+
+### Tolino-Auflösungen
+
+| Modell | Breite × Höhe |
 |---|---|
 | Vision 6/5 | 1264 × 1680 |
 | Shine 4/3 | 1072 × 1448 |
 | Page 2 | 758 × 1024 |
 | Epos 3 | 1440 × 1920 |
 
-## Bildquellen
+## Dateien
 
-### Option A: Bild per URL (Standard)
-
-Home Assistant generiert das Bild und stellt es als lokale Datei bereit:
-
-```yaml
-image:
-  mode: "url"
-  url: "http://homeassistant.local:8123/local/tolino/screensaver.png"
+```
+tolino/
+├── config.sh       Konfiguration
+├── update.sh       Einzelner Update-Zyklus
+├── service.sh      Hintergrund-Service (Dauerschleife)
+└── install.sh      Einmal-Installation vom PC via ADB
+ha_examples/        Home Assistant Konfigurationsbeispiele
+templates/          HTML-Vorlage für Screensaver-Bild
 ```
 
-Siehe [`ha_examples/package.yaml`](ha_examples/package.yaml) für eine HA-Automation, die das Bild per Chromium aus einem Lovelace-Dashboard rendert.
-
-### Option B: Dashboard-Screenshot
-
-Die App macht selbst einen Screenshot eines HA-Dashboards:
-
-```yaml
-image:
-  mode: "screenshot"
-  screenshot_url: "http://homeassistant.local:8123/lovelace/tolino"
-```
-
-Dafür muss Playwright im Docker-Image installiert sein:
-
-```yaml
-# docker-compose.yml
-build:
-  args:
-    INSTALL_PLAYWRIGHT: "true"
-```
-
-## Home Assistant Einrichtung
-
-Beispielkonfigurationen befinden sich in [`ha_examples/`](ha_examples/):
-
-- `lovelace_view.yaml` – Lovelace-Dashboard optimiert für E-Ink
-- `package.yaml` – HA-Package mit Automation für Bildgenerierung
-
-## Ohne Docker
+## Logs
 
 ```bash
-pip install -r requirements.txt
-# ADB muss installiert sein: apt install android-tools-adb
-python -m app.main data/config.yaml
+adb shell cat /sdcard/tolino-screensaver/update.log
+```
+
+## Service stoppen
+
+```bash
+adb shell 'kill $(cat /sdcard/tolino-screensaver/.service.pid)'
 ```
