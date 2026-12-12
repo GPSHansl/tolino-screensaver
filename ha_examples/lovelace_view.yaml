@@ -1,0 +1,69 @@
+# Home Assistant Lovelace View fuer den Tolino Screensaver
+#
+# Diese View erstellt ein Dashboard, das als Screensaver-Bild
+# gerendert werden kann. Fuege es zu deiner Lovelace-Konfiguration hinzu.
+#
+# Option 1: Screenshot-Modus
+#   Die App macht einen Screenshot dieser View per Playwright.
+#   Setze image.mode: "screenshot" und
+#   image.screenshot_url: "http://ha-host:8123/lovelace/tolino"
+#
+# Option 2: Lokales Rendering ueber shell_command
+#   Installiere wkhtmltoimage auf dem HA-Host und nutze die
+#   Automation unten, um das Bild zu rendern.
+#   Setze image.mode: "url" und
+#   image.url: "http://ha-host:8123/local/tolino/screensaver.png"
+
+# --- Lovelace View ---
+# Fuer dashboard YAML-Modus, fuege dies unter "views:" ein:
+#
+# views:
+#   - title: Tolino
+#     path: tolino
+#     type: panel
+#     cards:
+#       - type: vertical-stack
+#         cards:
+#           - type: markdown
+#             content: >
+#               # {{ now().strftime('%A') }}
+#               ## {{ now().strftime('%d. %B %Y') }}
+#           - type: weather-forecast
+#             entity: weather.home
+#             show_forecast: true
+#           - type: calendar
+#             entities:
+#               - entity: calendar.personal
+#             initial_view: listWeek
+
+# --- Alternative: Eigene HTML-Seite als Panel ---
+# Speichere templates/screensaver.html nach /config/www/tolino/screensaver.html
+# und nutze panel_iframe:
+#
+# panel_iframe:
+#   tolino_screensaver:
+#     title: "Tolino"
+#     url: "/local/tolino/screensaver.html"
+#     icon: mdi:book-open-page-variant
+
+# --- Automation: Bild generieren und speichern ---
+# Nutzt shell_command um die Lovelace View als Bild zu rendern.
+# Benoetigt chromium-browser oder wkhtmltoimage auf dem HA-Host.
+#
+# shell_command:
+#   render_tolino_screensaver: >
+#     chromium-browser
+#     --headless
+#     --no-sandbox
+#     --screenshot=/config/www/tolino/screensaver.png
+#     --window-size=1264,1680
+#     --hide-scrollbars
+#     "http://localhost:8123/lovelace/tolino?auth_callback=1"
+#
+# automation:
+#   - alias: "Tolino Screensaver Bild aktualisieren"
+#     trigger:
+#       - platform: time_pattern
+#         minutes: "/30"
+#     action:
+#       - service: shell_command.render_tolino_screensaver

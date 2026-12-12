@@ -1,0 +1,60 @@
+# Tolino Screensaver Updater - Konfiguration
+# Kopiere diese Datei nach config.yaml und passe die Werte an.
+
+tolino:
+  # IP-Adresse des Tolino im lokalen Netzwerk
+  host: "192.168.1.100"
+  port: 5555
+  # Pfad auf dem Tolino, wo das Screensaver-Bild abgelegt wird
+  # Haeufige Pfade:
+  #   Tolino (gerootet): /sdcard/screensaver/screen_saver.png
+  #   KOReader:          /mnt/sdcard/koreader/screensaver.png
+  screensaver_path: "/sdcard/screensaver/screen_saver.png"
+
+# Tolino-Display Einstellungen
+display:
+  # Aufloesung je nach Modell:
+  #   Vision 6/5:  1264 x 1680
+  #   Shine 4/3:   1072 x 1448
+  #   Page 2:       758 x 1024
+  #   Epos 3:      1440 x 1920
+  width: 1264
+  height: 1680
+  rotation: 0        # 0, 90, 180, 270
+  grayscale: true
+  # Dithering fuer bessere Darstellung auf E-Ink
+  # "none", "floyd-steinberg", "bw" (nur schwarz/weiss)
+  dither: "floyd-steinberg"
+  # Anzahl Graustufen (E-Ink typisch 16)
+  gray_levels: 16
+  # Kontrast erhoehen fuer E-Ink (1.0 = keine Aenderung)
+  contrast: 1.5
+
+# Bildquelle
+image:
+  # Modi: "url", "screenshot"
+  #   url:        Bild von einer URL herunterladen (z.B. HA local file)
+  #   screenshot: Screenshot einer Webseite (z.B. HA Dashboard)
+  mode: "url"
+
+  # Fuer mode "url": Bild-URL
+  url: "http://homeassistant.local:8123/local/tolino/screensaver.png"
+
+  # Fuer mode "screenshot": URL der Webseite
+  # screenshot_url: "http://homeassistant.local:8123/lovelace/tolino"
+  # Wartezeit in Sekunden bis die Seite fertig geladen ist
+  # screenshot_wait: 5
+
+# Home Assistant Verbindung
+homeassistant:
+  url: "http://homeassistant.local:8123"
+  # Long-Lived Access Token (erstellen unter Profil -> Sicherheit)
+  token: ""
+
+# Zeitplan
+schedule:
+  # Intervall in Minuten
+  interval_minutes: 60
+
+logging:
+  level: "INFO"  # DEBUG, INFO, WARNING, ERROR

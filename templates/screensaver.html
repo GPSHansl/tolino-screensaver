@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tolino Screensaver</title>
+<style>
+  /* E-Ink optimiert: hoher Kontrast, keine Farben, klare Schriften */
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    font-family: Georgia, 'Times New Roman', serif;
+    background: #fff;
+    color: #000;
+    width: 1264px;
+    height: 1680px;
+    overflow: hidden;
+    padding: 60px;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .header {
+    text-align: center;
+    padding-bottom: 40px;
+    border-bottom: 3px solid #000;
+    margin-bottom: 40px;
+  }
+
+  .date {
+    font-size: 42px;
+    font-weight: normal;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    margin-bottom: 10px;
+  }
+
+  .date-full {
+    font-size: 72px;
+    font-weight: bold;
+    line-height: 1.1;
+  }
+
+  .time {
+    font-size: 36px;
+    color: #444;
+    margin-top: 10px;
+  }
+
+  .weather {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 40px;
+    padding: 40px 0;
+    border-bottom: 2px solid #ccc;
+    margin-bottom: 40px;
+  }
+
+  .weather-temp {
+    font-size: 120px;
+    font-weight: 300;
+    line-height: 1;
+  }
+
+  .weather-temp .unit {
+    font-size: 48px;
+    vertical-align: super;
+  }
+
+  .weather-icon {
+    font-size: 100px;
+    line-height: 1;
+  }
+
+  .weather-details {
+    font-size: 28px;
+    line-height: 1.6;
+  }
+
+  .section-title {
+    font-size: 28px;
+    font-weight: bold;
+    text-transform: uppercase;
+    letter-spacing: 3px;
+    margin-bottom: 20px;
+    color: #333;
+  }
+
+  .events {
+    flex: 1;
+    margin-bottom: 40px;
+  }
+
+  .event {
+    display: flex;
+    padding: 16px 0;
+    border-bottom: 1px solid #ddd;
+    font-size: 28px;
+    line-height: 1.4;
+  }
+
+  .event-time {
+    min-width: 160px;
+    font-weight: bold;
+    color: #333;
+  }
+
+  .event-title {
+    flex: 1;
+  }
+
+  .footer {
+    text-align: center;
+    padding-top: 30px;
+    border-top: 2px solid #ccc;
+  }
+
+  .quote {
+    font-style: italic;
+    font-size: 24px;
+    color: #555;
+    line-height: 1.5;
+    max-width: 900px;
+    margin: 0 auto;
+  }
+
+  .updated {
+    font-size: 18px;
+    color: #999;
+    margin-top: 15px;
+  }
+</style>
+</head>
+<body>
+  <div class="header">
+    <div class="date" id="weekday">Samstag</div>
+    <div class="date-full" id="date">12. Dezember 2026</div>
+    <div class="time" id="time">08:00</div>
+  </div>
+
+  <div class="weather">
+    <div class="weather-icon" id="weather-icon">&#9728;</div>
+    <div class="weather-temp">
+      <span id="temp">5</span><span class="unit">&deg;C</span>
+    </div>
+    <div class="weather-details">
+      <div id="weather-desc">Teilweise bewölkt</div>
+      <div id="humidity">Feuchtigkeit: 65%</div>
+      <div id="wind">Wind: 12 km/h</div>
+    </div>
+  </div>
+
+  <div class="events">
+    <div class="section-title">Heute</div>
+    <div class="event">
+      <span class="event-time">09:00</span>
+      <span class="event-title">Beispiel-Termin</span>
+    </div>
+    <div class="event">
+      <span class="event-time">12:00</span>
+      <span class="event-title">Mittagspause</span>
+    </div>
+    <div class="event">
+      <span class="event-time">14:30</span>
+      <span class="event-title">Besprechung</span>
+    </div>
+  </div>
+
+  <div class="footer">
+    <div class="quote">&bdquo;Das Leben ist das, was passiert, während du eifrig dabei bist, andere Pläne zu machen.&ldquo;</div>
+    <div class="updated">Aktualisiert: <span id="updated-time"></span></div>
+  </div>
+
+  <script>
+    // Automatisch aktuelle Zeit anzeigen
+    const now = new Date();
+    const weekdays = ['Sonntag','Montag','Dienstag','Mittwoch','Donnerstag','Freitag','Samstag'];
+    const months = ['Januar','Februar','März','April','Mai','Juni','Juli','August','September','Oktober','November','Dezember'];
+
+    document.getElementById('weekday').textContent = weekdays[now.getDay()];
+    document.getElementById('date').textContent =
+      `${now.getDate()}. ${months[now.getMonth()]} ${now.getFullYear()}`;
+    document.getElementById('time').textContent =
+      now.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+    document.getElementById('updated-time').textContent =
+      now.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+  </script>
+</body>
+</html>
