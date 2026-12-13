@@ -1,41 +1,22 @@
 # Home Assistant Package: Tolino Screensaver
 #
-# Speichere diese Datei unter /config/packages/tolino_screensaver.yaml
-# und stelle sicher, dass packages in configuration.yaml aktiviert ist:
+# Einrichtung:
+#   1. pip3 install Pillow (im HA-Container oder auf dem HA-Host)
+#   2. Kopiere ha_config/generate_screensaver.py nach /config/scripts/
+#   3. Passe dort HA_TOKEN und die Entity-IDs an
+#   4. Kopiere dieses Package nach /config/packages/tolino_screensaver.yaml
+#   5. Stelle sicher, dass packages in configuration.yaml aktiviert ist:
+#        homeassistant:
+#          packages: !include_dir_named packages
+#   6. HA neu starten
 #
-#   homeassistant:
-#     packages: !include_dir_named packages
-#
-# Dieses Paket stellt einen REST-Befehl bereit, der per Chromium
-# ein Screensaver-Bild aus einem Lovelace-Dashboard rendert.
-# Alternativ kann auch ein beliebiges anderes Bild bereitgestellt werden.
-
-# --- Option A: Statisches Bild per Datei ---
-# Lege ein Bild manuell oder per Script unter /config/www/tolino/ ab.
-# Dann ist es unter http://<ha-host>:8123/local/tolino/screensaver.png erreichbar.
-
-# --- Option B: Dashboard-Screenshot per Shell-Befehl ---
-# Benoetigt chromium-browser auf dem HA-Host.
-# Bei HA OS: als Add-On oder im Container installieren.
+# Das Bild wird unter /config/www/tolino/screensaver.png abgelegt
+# und ist dann unter http://<ha-host>:8123/local/tolino/screensaver.png
+# erreichbar.
 
 shell_command:
-  tolino_render_screensaver: >-
-    mkdir -p /config/www/tolino &&
-    chromium-browser
-    --headless
-    --no-sandbox
-    --disable-gpu
-    --screenshot=/config/www/tolino/screensaver.png
-    --window-size=1072,1448
-    --hide-scrollbars
-    "http://localhost:8123/lovelace/tolino"
-
-# --- Option C: Python-Script fuer Bildgenerierung ---
-# Ein Python-Script, das HA-Daten abruft und ein Bild erstellt.
-# Nützlich wenn kein Chromium verfuegbar ist.
-
-# shell_command:
-#   tolino_generate_image: "python3 /config/scripts/tolino_generate.py"
+  tolino_screensaver: >-
+    python3 /config/scripts/generate_screensaver.py
 
 automation:
   - id: tolino_screensaver_update
@@ -45,17 +26,16 @@ automation:
       # Alle 30 Minuten
       - platform: time_pattern
         minutes: "/30"
-      # Oder bei bestimmten Ereignissen:
+      # Bei Wetteraenderung
+      - platform: state
+        entity_id: weather.home
+      # Bei PV-Aenderungen (optional, fuer haeufigere Updates)
       # - platform: state
-      #   entity_id: weather.home
+      #   entity_id: sensor.pv_power
+      # Bei Tueraenderung
+      - platform: state
+        entity_id: binary_sensor.door_holzgarage
     condition: []
     action:
-      - service: shell_command.tolino_render_screensaver
+      - service: shell_command.tolino_screensaver
     mode: single
-
-# --- Sensor fuer letztes Update ---
-input_datetime:
-  tolino_last_update:
-    name: "Tolino letztes Update"
-    has_date: true
-    has_time: true
