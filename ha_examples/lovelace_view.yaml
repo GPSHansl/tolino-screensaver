@@ -56,7 +56,7 @@
 #     --headless
 #     --no-sandbox
 #     --screenshot=/config/www/tolino/screensaver.png
-#     --window-size=1264,1680
+#     --window-size=1072,1448
 #     --hide-scrollbars
 #     "http://localhost:8123/lovelace/tolino?auth_callback=1"
 #
