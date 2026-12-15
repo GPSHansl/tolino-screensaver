@@ -6,13 +6,13 @@ Getestet mit Tolino Shine 2 HD, Firmware 16.1.0.
 ## Ablauf
 
 ```
-Home Assistant erzeugt alle 2 min /config/www/tolino/screensaver.jpg
+Home Assistant erzeugt alle 30 s /config/www/tolino/screensaver.jpg
     ↓
 Tolino (Service als root, Intervall INTERVAL)
     ↓  WiFi an (falls aus), Bild per wget holen, WiFi wieder aus
     ↓  default_suspend*.jpg der Reader-App überschreiben
-    ↓  falls der Tolino schläft: kurz wecken und wieder schlafen legen
-Tolino zeigt das neue Schlafbild
+    ↓  falls der Tolino schläft: Dashboard-App nach vorne, kurz wecken, wieder schlafen legen
+Tolino zeigt das neue Bild (Dashboard-App bzw. Schlafbild)
 ```
 
 ## Voraussetzungen
@@ -74,6 +74,18 @@ Deshalb gibt es zwei Betriebsarten (`WAKE_MODE` in `config.sh`, Standard `auto`)
 damit das neue Schlafbild gezeichnet wird; WLAN wird pro Update an- und wieder ausgeschaltet.
 Bei 2 Minuten Intervall bleibt das Ladekabel trotzdem die beste Lösung.
 
+### Dashboard-Anzeige
+
+Die App zeigt das zuletzt geholte Bild (`/data/local/tmp/tolino-screensaver/current.jpg`) im Vollbild
+(App „Tolino Dashboard“ im App-Menü). Vor dem Neuzeichnen holt `update.sh` sie nach vorne, damit beim
+kurzen Aufwachen das Dashboard statt der Thalia-Oberfläche erscheint. Tippen aufs Bild öffnet das
+Bedienfeld:
+
+- **Aktualisierung alle** 1 / 2 / 5 / 15 / 30 / 60 min – gilt sofort; `INTERVAL` aus `config.sh` ist nur
+  der Startwert, solange in der App nichts gewählt wurde
+- **Beim Einschlafen Dashboard statt Thalia zeigen** – aus: Thalia bleibt vorne (altes Verhalten)
+- **Jetzt aktualisieren**, **Thalia öffnen** (zum Lesen), **Schließen**
+
 ### Waker-App bauen
 
 Ohne Gradle, nur mit Android-SDK (build-tools, eine Plattform) und JDK ≥ 11:
@@ -123,7 +135,7 @@ Siehe [`ha_examples/package.yaml`](ha_examples/package.yaml):
 2. `ha_examples/package.yaml` als `/config/packages/tolino_screensaver.yaml` ablegen, Entity-IDs anpassen
 3. HA neu starten
 
-Die Automation ruft alle 2 Minuten `shell_command.tolino_screensaver` auf. Die Werte werden per
+Die Automation ruft alle 30 Sekunden `shell_command.tolino_screensaver` auf (Rendern dauert etwa 1 s), so ist das Bild beim Abholen nie älter als 30 s. Die Werte werden per
 Template als Base64-JSON übergeben, das Script braucht also keinen Token. Pillow ist im HA-Container
 vorhanden; als Schrift dient Roboto aus dem HA-Frontend.
 

@@ -57,9 +57,20 @@ if [ "$MODE" = "auto" ]; then
     if [ -d "/data/data/$WAKER_PKG" ]; then MODE=app; else MODE=wakelock; fi
 fi
 
+APP_PREFS="/data/data/$WAKER_PKG/shared_prefs/waker.xml"
+UPDATE_NOW="/data/data/$WAKER_PKG/files/update_now"
+
+# Intervall aus der App (im Bedienfeld einstellbar), sonst aus config.sh
+current_interval() {
+    v=$(sed -n 's/.*name="interval" value="\([0-9]*\)".*/\1/p' "$APP_PREFS" 2>/dev/null)
+    echo "${v:-$INTERVAL}"
+}
+
 if [ "$MODE" = "app" ]; then
-    # Intervall an die App geben und Alarm (neu) planen
-    if am startservice -n "$WAKER_PKG/.ControlService" --ei interval "$INTERVAL" --ez enabled true > /dev/null 2>&1; then
+    # Alarm (neu) planen; INTERVAL aus config.sh nur, solange die App noch keins hat
+    if am startservice -n "$WAKER_PKG/.ControlService" --ei default_interval "$INTERVAL" --ez enabled true > /dev/null 2>&1; then
+        sleep 2
+        INTERVAL=$(current_interval)
         log "Service gestartet (PID $$, Intervall ${INTERVAL}s, Wecken per App)"
     else
         MODE=wakelock
@@ -72,13 +83,24 @@ if [ "$MODE" = "wakelock" ]; then
     SLACK=0
 fi
 
-NEXT=0
+LAST=0
 while true; do
     NOW=$(date +%s)
-    if [ "$NOW" -ge "$NEXT" ]; then
+    DUE=false
+    if [ "$MODE" = "app" ]; then
+        INTERVAL=$(current_interval)
+        # "Jetzt aktualisieren" im Bedienfeld
+        if [ -f "$UPDATE_NOW" ]; then
+            rm -f "$UPDATE_NOW"
+            log "Update aus der App angefordert"
+            DUE=true
+        fi
+    fi
+    [ "$NOW" -ge $((LAST + INTERVAL - SLACK)) ] && DUE=true
+    if [ "$DUE" = "true" ]; then
         wake_lock
+        LAST=$NOW
         sh "$SCRIPT_DIR/update.sh"
-        NEXT=$((NOW + INTERVAL - SLACK))
         [ "$MODE" = "app" ] && wake_unlock
     fi
     # sleep im Hintergrund + wait, damit kill (TERM) sofort greift

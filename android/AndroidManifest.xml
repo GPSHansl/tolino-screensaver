@@ -6,8 +6,8 @@
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="de.gpshansl.tolinowaker"
-    android:versionCode="1"
-    android:versionName="1.0">
+    android:versionCode="2"
+    android:versionName="1.1">
 
     <uses-sdk android:minSdkVersion="19" android:targetSdkVersion="19" />
 
@@ -17,6 +17,19 @@
     <application
         android:label="Tolino Waker"
         android:allowBackup="false">
+
+        <!-- Vollbild-Dashboard mit Bedienfeld (auch im App-Menue) -->
+        <activity
+            android:name=".DisplayActivity"
+            android:label="Tolino Dashboard"
+            android:theme="@android:style/Theme.Light.NoTitleBar.Fullscreen"
+            android:launchMode="singleTask"
+            android:screenOrientation="portrait">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
 
         <!-- Alarm (WAKE) und Neustart (BOOT_COMPLETED) -->
         <receiver android:name=".WakeReceiver" android:exported="true">

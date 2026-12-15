@@ -48,8 +48,10 @@ automation:
     alias: "Tolino Screensaver aktualisieren"
     description: "Generiert regelmaessig ein neues Screensaver-Bild fuer den Tolino"
     triggers:
+      # Bild oefter erzeugen als der Tolino abholt: dann ist es beim Abholen
+      # hoechstens 30 s alt (Rendern dauert ca. 1 s)
       - trigger: time_pattern
-        minutes: "/2"
+        seconds: "/30"
       - trigger: homeassistant
         event: start
         id: start
