@@ -61,15 +61,16 @@ adb shell cat /data/local/tmp/tolino-screensaver/update.log
 
 ## Akkuverbrauch
 
-Am Ladekabel hält der Service einen partiellen Wakelock, damit der Timer zuverlässig läuft.
-Im Akkubetrieb gibt er ihn frei und setzt einen RTC-Weckalarm (best effort: der Timer steht im Deep Sleep).
+Der Service hält dauerhaft einen partiellen Wakelock: Der Kernel geht nicht in den Deep Sleep,
+die CPU läuft im Leerlauf, der Bildschirm zeigt trotzdem das Schlafbild. Ein RTC-Weckalarm
+(`/sys/class/rtc/rtc0/wakealarm`) funktioniert auf dem Tolino nicht – der Android-Alarmtreiber
+überschreibt ihn beim Einschlafen mit seinem eigenen nächsten Termin.
 Jedes Update weckt den schlafenden Tolino kurz, damit das neue Schlafbild gezeichnet wird.
 
 | Intervall | Geschätzte Akkulaufzeit |
 |---|---|
 | 2 Minuten | nur am Ladekabel sinnvoll |
-| 1 Stunde | 3–5 Tage |
-| 6 Stunden | 1–2 Wochen |
+| 1 Stunde | wenige Tage (Wakelock, nicht gemessen) |
 | Am Ladekabel | unbegrenzt |
 
 ## Konfiguration
