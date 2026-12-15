@@ -1,0 +1,4 @@
+# Skripte laufen auf dem Tolino (Android-sh) und in HA - immer LF
+*.sh   text eol=lf
+*.py   text eol=lf
+*.yaml text eol=lf

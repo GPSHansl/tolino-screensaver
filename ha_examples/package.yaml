@@ -1,41 +1,66 @@
 # Home Assistant Package: Tolino Screensaver
 #
 # Einrichtung:
-#   1. pip3 install Pillow (im HA-Container oder auf dem HA-Host)
-#   2. Kopiere ha_config/generate_screensaver.py nach /config/scripts/
-#   3. Passe dort HA_TOKEN und die Entity-IDs an
-#   4. Kopiere dieses Package nach /config/packages/tolino_screensaver.yaml
-#   5. Stelle sicher, dass packages in configuration.yaml aktiviert ist:
+#   1. Kopiere ha_config/generate_screensaver.py nach /config/scripts/
+#      (Pillow ist im HA-Container bereits vorhanden)
+#   2. Kopiere dieses Package nach /config/packages/tolino_screensaver.yaml
+#   3. Stelle sicher, dass packages in configuration.yaml aktiviert ist:
 #        homeassistant:
 #          packages: !include_dir_named packages
-#   6. HA neu starten
+#   4. HA neu starten
 #
-# Das Bild wird unter /config/www/tolino/screensaver.png abgelegt
-# und ist dann unter http://<ha-host>:8123/local/tolino/screensaver.png
-# erreichbar.
+# Das Bild wird unter /config/www/tolino/screensaver.jpg abgelegt
+# und ist dann unter http://<ha-host>:8123/local/tolino/screensaver.jpg
+# erreichbar (ohne Anmeldung).
+#
+# Die Werte werden per Template als Base64-JSON uebergeben, daher braucht
+# das Script keinen Access Token. Entity-IDs hier anpassen.
 
 shell_command:
   tolino_screensaver: >-
-    python3 /config/scripts/generate_screensaver.py
+    python3 /config/scripts/generate_screensaver.py --data-b64
+    {%- set w = 'weather.met_no_47_9527261_10_1620104' %}
+    {%- set e = {
+      'pv_power': 'sensor.rct_power_storage_all_generators_power',
+      'consumption': 'sensor.rct_power_storage_consumer_power',
+      'battery_soc': 'sensor.rct_power_storage_battery_state_of_charge',
+      'temp_outdoor': 'sensor.luxtronik_210530_0d6_outdoor_temperature',
+      'temp_wohnzimmer': 'sensor.wohnzimmertemperatur_temperature',
+      'temp_waschkueche': 'sensor.waschkuchetemperatur_temperature',
+      'temp_garage': 'sensor.garagentemperatur_temperature',
+      'hum_wohnzimmer': 'sensor.wohnzimmertemperatur_humidity',
+      'hum_waschkueche': 'sensor.waschkuchetemperatur_humidity',
+      'hum_garage': 'sensor.garagentemperatur_humidity',
+      'door_garage': 'binary_sensor.turkontakt_holzgarage_schiebetor_contact',
+    } %}
+    {%- set ns = namespace(d={'weather': {
+      'state': states(w),
+      'unit': '',
+      'attributes': {'humidity': state_attr(w, 'humidity'), 'wind_speed': state_attr(w, 'wind_speed')},
+    }}) %}
+    {%- for key, eid in e.items() %}
+    {%- set ns.d = dict(ns.d, **{key: {'state': states(eid), 'unit': state_attr(eid, 'unit_of_measurement') or ''}}) %}
+    {%- endfor %}
+    {{ ' ' ~ (ns.d | to_json | base64_encode) }}
 
 automation:
   - id: tolino_screensaver_update
     alias: "Tolino Screensaver aktualisieren"
-    description: "Generiert regelmaessig ein neues Screensaver-Bild"
-    trigger:
-      # Alle 30 Minuten
-      - platform: time_pattern
-        minutes: "/30"
-      # Bei Wetteraenderung
-      - platform: state
-        entity_id: weather.home
-      # Bei PV-Aenderungen (optional, fuer haeufigere Updates)
-      # - platform: state
-      #   entity_id: sensor.pv_power
-      # Bei Tueraenderung
-      - platform: state
-        entity_id: binary_sensor.door_holzgarage
-    condition: []
-    action:
-      - service: shell_command.tolino_screensaver
+    description: "Generiert regelmaessig ein neues Screensaver-Bild fuer den Tolino"
+    triggers:
+      - trigger: time_pattern
+        minutes: "/15"
+      - trigger: homeassistant
+        event: start
+        id: start
+      - trigger: state
+        entity_id: binary_sensor.turkontakt_holzgarage_schiebetor_contact
+    actions:
+      # Nach dem HA-Start brauchen manche Sensoren (z.B. Zigbee) etwas, bis sie Werte haben
+      - if:
+          - condition: trigger
+            id: start
+        then:
+          - delay: "00:02:00"
+      - action: shell_command.tolino_screensaver
     mode: single

@@ -8,13 +8,14 @@ Installation:
     pip3 install Pillow
 
 Aufruf:
-    python3 generate_screensaver.py
+    python3 generate_screensaver.py                    # holt Werte per REST (HA_TOKEN noetig)
+    python3 generate_screensaver.py --data-b64 <B64>   # Werte als Base64-JSON (kein Token noetig)
 
-Einrichtung in HA:
-    shell_command:
-      tolino_screensaver: "python3 /config/scripts/generate_screensaver.py"
+Einrichtung in HA: siehe ha_examples/package.yaml (uebergibt die Werte per --data-b64).
+Endet OUTPUT_PATH auf .jpg, wird ein JPEG geschrieben (Tolino-Schlafbilder sind JPEGs).
 """
 
+import base64
 import json
 import os
 import sys
@@ -30,18 +31,23 @@ from PIL import Image, ImageDraw, ImageFont
 
 HA_URL = os.environ.get("HA_URL", "http://localhost:8123")
 HA_TOKEN = os.environ.get("HA_TOKEN", "DEIN_LONG_LIVED_ACCESS_TOKEN")
-OUTPUT_PATH = os.environ.get("OUTPUT_PATH", "/config/www/tolino/screensaver.png")
+OUTPUT_PATH = os.environ.get("OUTPUT_PATH", "/config/www/tolino/screensaver.jpg")
 
 # Entity-IDs - muessen zu deiner HA-Installation passen
+# (bei --data-b64 legt ha_examples/package.yaml die Zuordnung fest)
 ENTITIES = {
-    "weather":       "weather.home",
-    "pv_power":      "sensor.pv_power",             # Erzeugung in W oder kW
-    "consumption":   "sensor.house_consumption",     # Verbrauch in W oder kW
-    "battery_soc":   "sensor.battery_soc",           # Batterie-SOC in %
-    "temp_outdoor":  "sensor.outdoor_temperature",   # Aussentemperatur
-    "temp_heating":  "sensor.heating_outdoor_temp",  # Heizung Aussentemperatur
-    "temp_kitchen":  "sensor.kitchen_temperature",   # Kuechentemperatur
-    "door_garage":   "binary_sensor.door_holzgarage", # Tuersensor Holzgarage
+    "weather":          "weather.met_no_47_9527261_10_1620104",
+    "pv_power":         "sensor.rct_power_storage_all_generators_power",
+    "consumption":      "sensor.rct_power_storage_consumer_power",
+    "battery_soc":      "sensor.rct_power_storage_battery_state_of_charge",
+    "temp_outdoor":     "sensor.luxtronik_210530_0d6_outdoor_temperature",
+    "temp_wohnzimmer":  "sensor.wohnzimmertemperatur_temperature",
+    "temp_waschkueche": "sensor.waschkuchetemperatur_temperature",
+    "temp_garage":      "sensor.garagentemperatur_temperature",
+    "hum_wohnzimmer":   "sensor.wohnzimmertemperatur_humidity",
+    "hum_waschkueche":  "sensor.waschkuchetemperatur_humidity",
+    "hum_garage":       "sensor.garagentemperatur_humidity",
+    "door_garage":      "binary_sensor.turkontakt_holzgarage_schiebetor_contact",
 }
 
 # Display-Aufloesung Tolino Shine 2 HD
@@ -89,6 +95,16 @@ FONT_BOLD_PATHS = [
 ]
 
 
+# Im HA-Container gibt es keine Systemschriften, aber Python-Pakete bringen welche mit:
+# Roboto im Frontend (immer vorhanden), DejaVu in aioslimproto.
+SITE_FONTS = [
+    ("hass_frontend/static/fonts/roboto/Roboto-Regular.woff2",
+     "hass_frontend/static/fonts/roboto/Roboto-Bold.woff2"),
+    ("aioslimproto/font/DejaVu-Sans.ttf",
+     "aioslimproto/font/DejaVu-Sans-Bold.ttf"),
+]
+
+
 def find_font(paths):
     for p in paths:
         if os.path.exists(p):
@@ -96,9 +112,25 @@ def find_font(paths):
     return None
 
 
+def find_site_fonts():
+    import site
+    for regular, bold in SITE_FONTS:
+        for root in site.getsitepackages():
+            r, b = os.path.join(root, regular), os.path.join(root, bold)
+            if os.path.exists(r) and os.path.exists(b):
+                try:
+                    ImageFont.truetype(r, 10)
+                    return r, b
+                except OSError:
+                    break
+    return None, None
+
+
 def load_fonts():
     regular = find_font(FONT_PATHS)
     bold = find_font(FONT_BOLD_PATHS)
+    if not (regular and bold):
+        regular, bold = find_site_fonts()
 
     if regular and bold:
         return {
@@ -112,10 +144,10 @@ def load_fonts():
             "small":    ImageFont.truetype(regular, 24),
         }
 
-    fallback = ImageFont.load_default()
-    return {k: fallback for k in
-            ["title", "weekday", "time", "section",
-             "value_lg", "value", "label", "small"]}
+    # Pillow >= 10.1 bringt eine skalierbare Standardschrift mit (ohne Umlaute)
+    sizes = {"title": 68, "weekday": 40, "time": 36, "section": 30,
+             "value_lg": 56, "value": 38, "label": 32, "small": 24}
+    return {k: ImageFont.load_default(size=s) for k, s in sizes.items()}
 
 
 # --- Home Assistant API ---
@@ -162,7 +194,9 @@ def format_value(val, unit="", precision=1):
             return f"{num:.{precision}f} {unit}"
         return f"{num:.{precision}f}{' ' + unit if unit else ''}"
     except (ValueError, TypeError):
-        return f"{val} {unit}".strip() if val != "?" else "—"
+        if val in ("?", "unknown", "unavailable", "None", ""):
+            return "—"
+        return f"{val} {unit}".strip()
 
 
 def draw_separator(draw, y, margin=60):
@@ -178,6 +212,27 @@ def draw_row(draw, fonts, y, label, value, unit=""):
     draw.text((80, y), label, font=fonts["label"], fill=60)
     formatted = format_value(value, unit)
     draw.text((WIDTH - 80, y), formatted, font=fonts["value"], fill=0, anchor="rt")
+    return y + 55
+
+
+# Rechte Kanten der Spalten Temperatur | Feuchte, damit die Werte untereinander stehen
+TEMP_COL_RIGHT = WIDTH - 290
+HUM_COL_RIGHT = WIDTH - 80
+
+
+def draw_temp_header(draw, fonts, y):
+    draw.text((TEMP_COL_RIGHT, y), "Temp.", font=fonts["small"], fill=100, anchor="rt")
+    draw.text((HUM_COL_RIGHT, y), "Feuchte", font=fonts["small"], fill=100, anchor="rt")
+    return y + 35
+
+
+def draw_temp_row(draw, fonts, y, label, temp, humidity):
+    draw.text((80, y), label, font=fonts["label"], fill=60)
+    draw.text((TEMP_COL_RIGHT, y), format_value(temp, "°C"),
+              font=fonts["value"], fill=0, anchor="rt")
+    if humidity is not None:
+        draw.text((HUM_COL_RIGHT, y), format_value(humidity, "%", precision=0),
+                  font=fonts["value"], fill=0, anchor="rt")
     return y + 55
 
 
@@ -198,11 +253,7 @@ def draw_dashboard(data, fonts):
     date_str = f"{now.day}. {MONTHS[now.month - 1]} {now.year}"
     draw.text((WIDTH // 2, y), date_str,
               font=fonts["title"], fill=0, anchor="mt")
-    y += 85
-
-    draw.text((WIDTH // 2, y), now.strftime("%H:%M"),
-              font=fonts["time"], fill=100, anchor="mt")
-    y += 55
+    y += 95
 
     draw_separator(draw, y)
     y += 35
@@ -286,12 +337,14 @@ def draw_dashboard(data, fonts):
     # --- Temperaturen ---
     y = draw_section_header(draw, fonts, y, "TEMPERATUREN")
 
-    y = draw_row(draw, fonts, y, "Außen",
-                 data["temp_outdoor"]["state"], "°C")
-    y = draw_row(draw, fonts, y, "Heizung außen",
-                 data["temp_heating"]["state"], "°C")
-    y = draw_row(draw, fonts, y, "Küche",
-                 data["temp_kitchen"]["state"], "°C")
+    draw_temp_header(draw, fonts, y - 40)
+    y = draw_temp_row(draw, fonts, y, "Außen", data["temp_outdoor"]["state"], None)
+    y = draw_temp_row(draw, fonts, y, "Wohnzimmer", data["temp_wohnzimmer"]["state"],
+                      data["hum_wohnzimmer"]["state"])
+    y = draw_temp_row(draw, fonts, y, "Waschküche", data["temp_waschkueche"]["state"],
+                      data["hum_waschkueche"]["state"])
+    y = draw_temp_row(draw, fonts, y, "Garage", data["temp_garage"]["state"],
+                      data["hum_garage"]["state"])
 
     y += 10
     draw_separator(draw, y)
@@ -308,10 +361,10 @@ def draw_dashboard(data, fonts):
         door_text = "OFFEN"
         dot_fill = 0
     else:
-        door_text = door_state
+        door_text = "—"
         dot_fill = 120
 
-    draw.text((80, y), "Holzgarage", font=fonts["label"], fill=60)
+    draw.text((80, y), "Holzgarage Tor", font=fonts["label"], fill=60)
 
     # Status-Punkt
     dot_x = WIDTH - 80 - draw.textlength(door_text, font=fonts["value"]) - 25
@@ -351,13 +404,21 @@ def main():
     print(f"  HA: {HA_URL}")
     print(f"  Ausgabe: {OUTPUT_PATH}")
 
-    if HA_TOKEN == "DEIN_LONG_LIVED_ACCESS_TOKEN":
-        print("FEHLER: HA_TOKEN nicht konfiguriert!", file=sys.stderr)
-        print("Setze HA_TOKEN in der Datei oder als Umgebungsvariable.", file=sys.stderr)
-        sys.exit(1)
-
-    print("  Daten abrufen...")
-    data = fetch_all()
+    if "--data-b64" in sys.argv:
+        print("  Daten aus --data-b64 lesen...")
+        raw = json.loads(base64.b64decode(sys.argv[sys.argv.index("--data-b64") + 1]))
+        data = {key: {"state": "?", "attributes": {}, "unit": ""} for key in ENTITIES}
+        for key, val in raw.items():
+            data[key] = {"state": str(val.get("state", "?")),
+                         "attributes": val.get("attributes") or {},
+                         "unit": val.get("unit") or ""}
+    else:
+        if HA_TOKEN == "DEIN_LONG_LIVED_ACCESS_TOKEN":
+            print("FEHLER: HA_TOKEN nicht konfiguriert!", file=sys.stderr)
+            print("Setze HA_TOKEN in der Datei oder als Umgebungsvariable.", file=sys.stderr)
+            sys.exit(1)
+        print("  Daten abrufen...")
+        data = fetch_all()
 
     print("  Bild generieren...")
     fonts = load_fonts()
@@ -367,7 +428,12 @@ def main():
     if output_dir:
         os.makedirs(output_dir, exist_ok=True)
 
-    img.save(OUTPUT_PATH, "PNG")
+    tmp_path = OUTPUT_PATH + ".tmp"
+    if OUTPUT_PATH.lower().endswith((".jpg", ".jpeg")):
+        img.save(tmp_path, "JPEG", quality=90)
+    else:
+        img.save(tmp_path, "PNG")
+    os.replace(tmp_path, OUTPUT_PATH)
     size_kb = os.path.getsize(OUTPUT_PATH) / 1024
     print(f"  Fertig: {OUTPUT_PATH} ({size_kb:.0f} KB)")
 

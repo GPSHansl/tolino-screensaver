@@ -1,14 +1,16 @@
 #!/system/bin/sh
-# Einzelner Update-Zyklus: WiFi an -> Bild holen -> WiFi aus
-# Wird von service.sh aufgerufen oder kann manuell gestartet werden.
+# Einzelner Update-Zyklus: WiFi an -> Bild holen -> Schlafbild ersetzen -> WiFi zurueck
+# Wird von service.sh (als root) aufgerufen oder kann manuell als root gestartet werden.
 
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# ${0%/*} statt dirname: dirname gibt es nur in busybox, PATH kommt erst aus config.sh
+SCRIPT_DIR="$(cd "${0%/*}" && pwd)"
 . "$SCRIPT_DIR/config.sh"
 
 LOG="$SCRIPT_DIR/update.log"
 
 log() {
-    echo "$(date '+%Y-%m-%d %H:%M:%S') $1" >> "$LOG"
+    # /system/bin/date: busybox-date kennt die Android-Zeitzonendaten nicht
+    echo "$(/system/bin/date '+%Y-%m-%d %H:%M:%S') $1" >> "$LOG"
 }
 
 # Log rotieren wenn zu gross
@@ -21,16 +23,26 @@ fi
 
 log "--- Update gestartet ---"
 
-# WiFi einschalten
+# WiFi nur einschalten (und danach wieder aus), wenn es aus war
 WIFI_STATE=$(settings get global wifi_on 2>/dev/null)
-svc wifi enable
-log "WiFi eingeschaltet (vorher: $WIFI_STATE)"
+WIFI_ENABLED_BY_US=false
+if [ "$WIFI_STATE" != "1" ]; then
+    svc wifi enable
+    WIFI_ENABLED_BY_US=true
+    log "WiFi eingeschaltet"
+fi
+
+wifi_restore() {
+    if [ "$WIFI_ENABLED_BY_US" = "true" ]; then
+        svc wifi disable
+        log "WiFi ausgeschaltet"
+    fi
+}
 
 # Auf WiFi-Verbindung warten
 CONNECTED=false
 WAITED=0
 while [ "$WAITED" -lt "$WIFI_TIMEOUT" ]; do
-    # Pruefen ob wlan0 eine IP hat
     IP=$(ip addr show wlan0 2>/dev/null | grep 'inet ' | awk '{print $2}' | cut -d/ -f1)
     if [ -n "$IP" ]; then
         CONNECTED=true
@@ -43,36 +55,54 @@ done
 
 if [ "$CONNECTED" = "false" ]; then
     log "FEHLER: WiFi-Timeout nach ${WIFI_TIMEOUT}s"
-    svc wifi disable
+    wifi_restore
     exit 1
 fi
 
 # Bild herunterladen
-TMP_FILE="$SCRIPT_DIR/.screensaver_tmp.png"
-SCREENSAVER_DIR="$(dirname "$SCREENSAVER_PATH")"
-mkdir -p "$SCREENSAVER_DIR" 2>/dev/null
+TMP_FILE="$SCRIPT_DIR/.screensaver_tmp.jpg"
+rm -f "$TMP_FILE"
 
-WGET_OPTS="-q -T 15 -O $TMP_FILE"
 if [ -n "$HA_TOKEN" ]; then
-    WGET_OPTS="$WGET_OPTS --header=Authorization:\ Bearer\ $HA_TOKEN"
-fi
-
-if wget $WGET_OPTS "$IMAGE_URL" 2>/dev/null; then
-    # PNG-Signatur pruefen (89 50 4E 47)
-    MAGIC=$(od -A n -t x1 -N 4 "$TMP_FILE" 2>/dev/null | tr -d ' ')
-    if [ "$MAGIC" = "89504e47" ]; then
-        mv "$TMP_FILE" "$SCREENSAVER_PATH"
-        log "Bild aktualisiert: $SCREENSAVER_PATH"
-    else
-        rm -f "$TMP_FILE"
-        log "FEHLER: Heruntergeladene Datei ist kein gueltiges PNG"
-    fi
+    wget -q -T 15 -O "$TMP_FILE" --header "Authorization: Bearer $HA_TOKEN" "$IMAGE_URL" 2>/dev/null
 else
+    wget -q -T 15 -O "$TMP_FILE" "$IMAGE_URL" 2>/dev/null
+fi
+WGET_RC=$?
+
+wifi_restore
+
+if [ "$WGET_RC" -ne 0 ]; then
     rm -f "$TMP_FILE"
     log "FEHLER: Download fehlgeschlagen ($IMAGE_URL)"
+    exit 1
 fi
 
-# WiFi ausschalten
-svc wifi disable
-log "WiFi ausgeschaltet"
+# JPEG-Signatur pruefen (FF D8 FF)
+MAGIC=$(od -A n -t x1 -N 3 "$TMP_FILE" 2>/dev/null | tr -d ' \n')
+if [ "$MAGIC" != "ffd8ff" ]; then
+    rm -f "$TMP_FILE"
+    log "FEHLER: Heruntergeladene Datei ist kein gueltiges JPEG"
+    exit 1
+fi
+
+# Per cat ueberschreiben, damit Besitzer/Rechte der Reader-App erhalten bleiben
+for F in $SCREENSAVER_FILES; do
+    cat "$TMP_FILE" > "$SCREENSAVER_DIR/$F"
+done
+rm -f "$TMP_FILE"
+log "Bild aktualisiert: $SCREENSAVER_DIR ($SCREENSAVER_FILES)"
+
+# Schlafbild neu zeichnen: nur wenn der Tolino gerade schlaeft
+if [ "$REDRAW" = "1" ]; then
+    if dumpsys power | grep -q 'mScreenOn=false'; then
+        input keyevent 26
+        sleep 4
+        input keyevent 26
+        log "Schlafbild neu gezeichnet"
+    else
+        log "Bildschirm an - neues Bild erscheint beim naechsten Einschlafen"
+    fi
+fi
+
 log "--- Update beendet ---"

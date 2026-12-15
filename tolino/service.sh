@@ -1,25 +1,25 @@
 #!/system/bin/sh
-# Hintergrund-Service: fuehrt update.sh periodisch aus.
+# Hintergrund-Service: fuehrt update.sh periodisch aus. Laeuft als root
+# (Start ueber den Boot-Dienst im gepatchten Boot-Image, siehe README).
 #
-# Verwendet einen partiellen Wakelock waehrend des Updates,
-# gibt ihn zwischen den Updates frei.
-#
-# Akkuverbrauch haengt vom Intervall ab:
-#   1h  Intervall: ~3-5 Tage Akkulaufzeit
-#   6h  Intervall: ~1-2 Wochen
-#   12h Intervall: ~2-3 Wochen
-# Bei Dauerstrom spielt das keine Rolle.
+# Am Ladekabel bleibt ein partieller Wakelock gehalten, damit der Timer
+# zuverlaessig laeuft. Im Akkubetrieb wird er freigegeben und ein RTC-Weckalarm
+# gesetzt; der Timer laeuft im Deep Sleep nicht weiter, daher wird die
+# Echtzeit in kurzen Abstaenden geprueft (best effort).
 
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# ${0%/*} statt dirname: dirname gibt es nur in busybox, PATH kommt erst aus config.sh
+SCRIPT_DIR="$(cd "${0%/*}" && pwd)"
 . "$SCRIPT_DIR/config.sh"
 
 PIDFILE="$SCRIPT_DIR/.service.pid"
 WAKELOCK_NAME="tolino_screensaver"
+BATTERY_STATUS="/sys/class/power_supply/mc13892_bat/status"
+WAKEALARM="/sys/class/rtc/rtc0/wakealarm"
 
 # Pruefen ob schon eine Instanz laeuft
 if [ -f "$PIDFILE" ]; then
     OLD_PID=$(cat "$PIDFILE")
-    if kill -0 "$OLD_PID" 2>/dev/null; then
+    if grep -q service.sh "/proc/$OLD_PID/cmdline" 2>/dev/null; then
         echo "Service laeuft bereits (PID $OLD_PID)"
         exit 1
     fi
@@ -28,8 +28,18 @@ fi
 
 echo $$ > "$PIDFILE"
 
+wake_lock()   { echo "$WAKELOCK_NAME" > /sys/power/wake_lock 2>/dev/null; }
+wake_unlock() { echo "$WAKELOCK_NAME" > /sys/power/wake_unlock 2>/dev/null; }
+
+on_charger() {
+    case "$(cat "$BATTERY_STATUS" 2>/dev/null)" in
+        Charging|Full) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 cleanup() {
-    echo "$WAKELOCK_NAME" > /sys/power/wake_unlock 2>/dev/null
+    wake_unlock
     rm -f "$PIDFILE"
     exit 0
 }
@@ -39,17 +49,20 @@ trap cleanup INT TERM
 echo "Tolino Screensaver Service gestartet (PID $$, Intervall ${INTERVAL}s)"
 
 while true; do
-    # Wakelock setzen: CPU bleibt an waehrend des Updates
-    echo "$WAKELOCK_NAME" > /sys/power/wake_lock 2>/dev/null
-
-    # Update ausfuehren
+    wake_lock
     sh "$SCRIPT_DIR/update.sh"
 
-    # Wakelock freigeben: Geraet darf schlafen
-    echo "$WAKELOCK_NAME" > /sys/power/wake_unlock 2>/dev/null
-
-    # Warten bis zum naechsten Update
-    # Hinweis: Im Deep Sleep kann der Timer ungenau werden.
-    # Das ist akzeptabel - das Update kommt dann etwas spaeter.
-    sleep "$INTERVAL"
+    NEXT=$(( $(date +%s) + INTERVAL ))
+    while [ "$(date +%s)" -lt "$NEXT" ]; do
+        # sleep im Hintergrund + wait, damit kill (TERM) sofort greift
+        if on_charger; then
+            wake_lock
+            sleep 30 & wait $!
+        else
+            echo 0 > "$WAKEALARM" 2>/dev/null
+            echo "$NEXT" > "$WAKEALARM" 2>/dev/null
+            wake_unlock
+            sleep 2 & wait $!
+        fi
+    done
 done

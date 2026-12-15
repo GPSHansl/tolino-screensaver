@@ -1,90 +1,91 @@
 #!/bin/bash
 # Einmal-Installation: vom PC auf den Tolino uebertragen.
 # Voraussetzungen:
-#   - Tolino ist gerootet
+#   - Tolino mit gepatchtem Boot-Image (tools/patch_boot.py): Root-Dienste
+#     "rootcmd" (per setprop debug.rootcmd 1) und "tolinoboot" (Autostart)
 #   - ADB ist verbunden (USB oder WiFi)
-#   - busybox ist auf dem Tolino installiert (fuer wget)
+#   - busybox liegt auf dem Tolino unter /system/bin/busybox (Stock-Firmware)
 #
-# Aufruf:
+# Aufruf (Git Bash unter Windows geht auch):
 #   ./install.sh                    # USB-verbundener Tolino
 #   ./install.sh 192.168.1.100      # WiFi-ADB
+#   ADB=/pfad/zu/adb ./install.sh   # anderes adb
 
 set -e
+export MSYS_NO_PATHCONV=1
 
-TOLINO_DIR="/sdcard/tolino-screensaver"
+ADB="${ADB:-adb}"
+TOLINO_DIR="/data/local/tmp/tolino-screensaver"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
-# WiFi-ADB Verbindung wenn IP angegeben
 if [ -n "$1" ]; then
     echo "Verbinde mit Tolino via WiFi: $1:5555"
-    adb connect "$1:5555"
+    "$ADB" connect "$1:5555"
     sleep 2
+    ADB_DEV=(-s "$1:5555")
+else
+    ADB_DEV=(-d)
 fi
+adb_() { "$ADB" "${ADB_DEV[@]}" "$@"; }
 
-# ADB-Verbindung pruefen
-if ! adb devices | grep -q "device$"; then
-    echo "FEHLER: Kein Tolino gefunden."
-    echo ""
-    echo "Stelle sicher, dass:"
-    echo "  1. Entwickleroptionen aktiviert sind (Build-Nummer 7x tippen)"
-    echo "  2. USB-Debugging aktiviert ist"
-    echo "  3. Der Tolino per USB angeschlossen oder WiFi-ADB aktiv ist"
-    echo ""
-    echo "Fuer WiFi-ADB: erst per USB verbinden, dann:"
-    echo "  adb tcpip 5555"
-    echo "  ./install.sh <TOLINO-IP>"
+# Lokale Pfade fuer adb (unter Git Bash braucht adb.exe Windows-Pfade)
+local_path() { if command -v cygpath > /dev/null; then cygpath -w "$1"; else echo "$1"; fi; }
+
+# Fuehrt Befehle als root aus (Dienst "rootcmd" aus dem Boot-Image)
+root_() {
+    local tmp
+    tmp="$(mktemp)"
+    printf 'O=/data/local/tmp/rootcmd.out\n{\n%s\n} > $O.tmp 2>&1\nchmod 644 $O.tmp\nmv $O.tmp $O\n' "$1" > "$tmp"
+    adb_ push "$(local_path "$tmp")" /data/local/tmp/rootcmd.sh > /dev/null
+    rm -f "$tmp"
+    adb_ shell "rm -f /data/local/tmp/rootcmd.out; setprop debug.rootcmd 0; setprop debug.rootcmd 1"
+    for _ in $(seq 1 20); do
+        sleep 1
+        if adb_ shell "[ -f /data/local/tmp/rootcmd.out ] && echo ok" | grep -q ok; then
+            adb_ shell cat /data/local/tmp/rootcmd.out
+            return 0
+        fi
+    done
+    echo "FEHLER: Root-Dienst antwortet nicht (Boot-Image gepatcht?)"
+    return 1
+}
+
+if ! adb_ get-state > /dev/null 2>&1; then
+    echo "FEHLER: Kein Tolino gefunden (USB-Debugging aktiv? Fuer WiFi-ADB erst per USB: adb tcpip 5555)"
     exit 1
 fi
 
-# busybox pruefen
-echo "Pruefe busybox..."
-if ! adb shell "which busybox" > /dev/null 2>&1; then
-    if ! adb shell "which wget" > /dev/null 2>&1; then
-        echo "WARNUNG: Weder busybox noch wget gefunden."
-        echo "busybox wird fuer wget benoetigt."
-        echo "Installiere busybox z.B. ueber den F-Droid Store."
-        echo ""
-        read -p "Trotzdem fortfahren? (j/N) " CONFIRM
-        [ "$CONFIRM" != "j" ] && exit 1
-    fi
+if ! adb_ shell "[ -x /system/bin/busybox ] && echo ok" | grep -q ok; then
+    echo "FEHLER: /system/bin/busybox fehlt (wird fuer wget, od, awk ... gebraucht)"
+    exit 1
 fi
 
-echo "Installiere auf Tolino..."
+echo "Pruefe Root-Dienst..."
+root_ "id" | grep -q "uid=0" || { echo "FEHLER: kein Root"; exit 1; }
 
-# Verzeichnis erstellen
-adb shell "mkdir -p $TOLINO_DIR"
+echo "Installiere nach $TOLINO_DIR ..."
+adb_ shell "mkdir -p $TOLINO_DIR/bin"
+for f in config.sh update.sh service.sh; do
+    adb_ push "$(local_path "$SCRIPT_DIR/$f")" "$TOLINO_DIR/$f" > /dev/null
+done
+adb_ push "$(local_path "$SCRIPT_DIR/boot.sh")" /data/local/tmp/boot.sh > /dev/null
+adb_ shell "chmod 755 $TOLINO_DIR/*.sh /data/local/tmp/boot.sh; /system/bin/busybox --install -s $TOLINO_DIR/bin"
 
-# Scripts uebertragen
-adb push "$SCRIPT_DIR/config.sh"  "$TOLINO_DIR/config.sh"
-adb push "$SCRIPT_DIR/update.sh"  "$TOLINO_DIR/update.sh"
-adb push "$SCRIPT_DIR/service.sh" "$TOLINO_DIR/service.sh"
-
-# Ausfuehrbar machen
-adb shell "chmod 755 $TOLINO_DIR/*.sh"
-
-# Screensaver-Verzeichnis erstellen
-SCREENSAVER_DIR=$(adb shell "sh -c '. $TOLINO_DIR/config.sh && dirname \$SCREENSAVER_PATH'" | tr -d '\r')
-adb shell "mkdir -p $SCREENSAVER_DIR"
+echo "Starte Service (laufende Instanz wird ersetzt)..."
+root_ "
+if [ -f $TOLINO_DIR/.service.pid ]; then
+  P=\$(cat $TOLINO_DIR/.service.pid)
+  kill \$P 2>/dev/null
+  for i in 1 2 3 4 5 6 7 8 9 10; do kill -0 \$P 2>/dev/null || break; sleep 1; done
+  kill -9 \$P 2>/dev/null
+  rm -f $TOLINO_DIR/.service.pid
+fi
+$TOLINO_DIR/bin/setsid sh $TOLINO_DIR/service.sh > /dev/null 2>&1 < /dev/null &
+sleep 2
+cat $TOLINO_DIR/.service.pid
+"
 
 echo ""
 echo "=== Installation abgeschlossen ==="
-echo ""
-echo "Naechste Schritte:"
-echo "  1. Konfiguration anpassen:"
-echo "     adb shell vi $TOLINO_DIR/config.sh"
-echo "     (IMAGE_URL auf deine Home Assistant Instanz setzen)"
-echo ""
-echo "  2. Einmalig testen:"
-echo "     adb shell sh $TOLINO_DIR/update.sh"
-echo "     adb shell cat $TOLINO_DIR/update.log"
-echo ""
-echo "  3. Service starten:"
-echo "     adb shell 'nohup sh $TOLINO_DIR/service.sh > /dev/null 2>&1 &'"
-echo ""
-echo "  4. Fuer Autostart bei Neustart:"
-echo "     adb shell 'su -c \"mount -o rw,remount /system\"'"
-echo "     adb shell 'su -c \"mkdir -p /system/etc/init.d\"'"
-echo "     adb shell 'su -c \"echo \\\"#!/system/bin/sh\\\" > /system/etc/init.d/99-screensaver\"'"
-echo "     adb shell 'su -c \"echo \\\"sleep 60 && sh $TOLINO_DIR/service.sh &\\\" >> /system/etc/init.d/99-screensaver\"'"
-echo "     adb shell 'su -c \"chmod 755 /system/etc/init.d/99-screensaver\"'"
-echo "     adb shell 'su -c \"mount -o ro,remount /system\"'"
+echo "Log:     $ADB shell cat $TOLINO_DIR/update.log"
+echo "Stoppen: siehe README (Abschnitt 'Service stoppen')"

@@ -1,67 +1,74 @@
 # Tolino Screensaver Updater
 
-Shell-Script das **auf dem Tolino selbst** läuft und periodisch das Screensaver-Bild von Home Assistant aktualisiert.
+Shell-Script das **auf dem Tolino selbst** läuft und periodisch das Schlafbild von Home Assistant aktualisiert.
+Getestet mit Tolino Shine 2 HD, Firmware 16.1.0.
 
 ## Ablauf
 
 ```
-Tolino schläft
-    ↓ (Intervall abgelaufen)
-Wakelock setzen, WiFi einschalten
+Home Assistant erzeugt alle 15 min /config/www/tolino/screensaver.jpg
     ↓
-Auf WiFi-Verbindung warten
-    ↓
-Neues Bild von Home Assistant herunterladen
-    ↓
-Screensaver-Bild ersetzen
-    ↓
-WiFi ausschalten, Wakelock freigeben
-    ↓
-Tolino schläft weiter (zeigt neues Bild)
+Tolino (Service als root, Intervall INTERVAL)
+    ↓  WiFi an (falls aus), Bild per wget holen, WiFi wieder aus
+    ↓  default_suspend*.jpg der Reader-App überschreiben
+    ↓  falls der Tolino schläft: kurz wecken und wieder schlafen legen
+Tolino zeigt das neue Schlafbild
 ```
-
-WiFi ist nur für wenige Sekunden pro Update aktiv.
 
 ## Voraussetzungen
 
-- **Tolino**: gerootet, ADB aktiviert
-- **busybox**: auf dem Tolino installiert (für `wget`) — z.B. via F-Droid
-- **Home Assistant**: generiert das Screensaver-Bild und stellt es per HTTP bereit
+- **Tolino** mit gepatchtem Boot-Image (siehe unten): Root-Dienste `rootcmd` und `tolinoboot`, ADB aktiv
+- **busybox**: liegt bei der Stock-Firmware unter `/system/bin/busybox` (für `wget`, `od`, `awk`, ...)
+- **Home Assistant**: erzeugt das Bild (`ha_config/generate_screensaver.py`) und stellt es unter `/local/` bereit
+
+### Boot-Image patchen
+
+Der `adbd` der Stock-Firmware ist ein Produktions-Build und läuft auch mit `ro.secure=0` nicht als root.
+`tools/patch_boot.py` setzt deshalb zusätzlich zwei init-Dienste in die `init.rc`:
+
+| Dienst | Start | führt aus (als root) |
+|---|---|---|
+| `rootcmd` | `setprop debug.rootcmd 0; setprop debug.rootcmd 1` | `/data/local/tmp/rootcmd.sh` |
+| `tolinoboot` | nach dem Booten (`sys.boot_completed=1`) | `/data/local/tmp/boot.sh` |
+
+```bash
+python3 tools/patch_boot.py boot.img boot-patched.img
+# Fastboot: USB anstecken, Tolino ausschalten, Power + Licht 5-10 s halten
+fastboot flash boot boot-patched.img
+fastboot reboot
+```
+
+Das Original-`boot.img` steckt im Firmware-Update (`update.zip`) des Tolino.
 
 ## Installation
 
 ```bash
-# 1. Repo klonen
-git clone https://github.com/GPSHansl/tolino-screensaver.git
 cd tolino-screensaver/tolino
 
-# 2. config.sh anpassen (IMAGE_URL, SCREENSAVER_PATH, INTERVAL)
-nano config.sh
+# 1. config.sh anpassen (IMAGE_URL, INTERVAL)
 
-# 3. Auf den Tolino übertragen (USB oder WiFi)
-chmod +x install.sh
+# 2. Auf den Tolino übertragen und Service starten (läuft auch unter Git Bash)
 ./install.sh                    # via USB
 ./install.sh 192.168.1.100      # via WiFi-ADB
+ADB=/pfad/zu/adb ./install.sh   # adb nicht im PATH
 
-# 4. Testen
-adb shell sh /sdcard/tolino-screensaver/update.sh
-adb shell cat /sdcard/tolino-screensaver/update.log
-
-# 5. Service starten
-adb shell 'nohup sh /sdcard/tolino-screensaver/service.sh > /dev/null 2>&1 &'
+# 3. Log ansehen
+adb shell cat /data/local/tmp/tolino-screensaver/update.log
 ```
 
-Autostart-Anleitung wird von `install.sh` ausgegeben.
+`install.sh` legt die Skripte nach `/data/local/tmp/tolino-screensaver/`, `boot.sh` nach
+`/data/local/tmp/boot.sh` (Autostart) und startet den Service über `rootcmd`.
 
 ## Akkuverbrauch
 
-WiFi wird nur kurz eingeschaltet (wenige Sekunden pro Update). Zwischen den Updates gibt das Script den Wakelock frei, sodass der Tolino normal schlafen kann.
+Am Ladekabel hält der Service einen partiellen Wakelock, damit der Timer zuverlässig läuft.
+Im Akkubetrieb gibt er ihn frei und setzt einen RTC-Weckalarm (best effort: der Timer steht im Deep Sleep).
+Jedes Update weckt den schlafenden Tolino kurz, damit das neue Schlafbild gezeichnet wird.
 
 | Intervall | Geschätzte Akkulaufzeit |
 |---|---|
 | 1 Stunde | 3–5 Tage |
 | 6 Stunden | 1–2 Wochen |
-| 12 Stunden | 2–3 Wochen |
 | Am Ladekabel | unbegrenzt |
 
 ## Konfiguration
@@ -70,30 +77,38 @@ Alle Einstellungen in [`tolino/config.sh`](tolino/config.sh):
 
 | Einstellung | Beschreibung |
 |---|---|
-| `IMAGE_URL` | URL zum Screensaver-Bild auf Home Assistant |
-| `HA_TOKEN` | HA Access Token (falls Auth nötig) |
-| `SCREENSAVER_PATH` | Pfad auf dem Tolino für das Screensaver-Bild |
+| `IMAGE_URL` | URL zum Schlafbild (JPEG) auf Home Assistant |
+| `HA_TOKEN` | HA Access Token (leer: `/local/` braucht keine Anmeldung) |
+| `SCREENSAVER_DIR` / `SCREENSAVER_FILES` | Schlafbilder der Reader-App (`default_suspend*.jpg`) |
+| `REDRAW` | Tolino nach dem Update kurz wecken, damit das neue Bild erscheint |
 | `INTERVAL` | Update-Intervall in Sekunden |
 | `WIFI_TIMEOUT` | Max. Wartezeit für WiFi-Verbindung |
 
+Die Reader-App liest `/data/data/de.telekom.epub/files/suspend*.jpg`. Das sind Symlinks auf
+`default_suspend*.jpg`, die sie bei jedem Start neu anlegt – deshalb werden die `default_*`-Dateien
+überschrieben (am Ladekabel nutzt sie `*_charging` bzw. `*_batteryfull`).
+
 ## Home Assistant Einrichtung
 
-Das Bild muss von HA generiert und als lokale Datei bereitgestellt werden.
+Siehe [`ha_examples/package.yaml`](ha_examples/package.yaml):
 
-### Option A: Lovelace-Dashboard + Screenshot
+1. `ha_config/generate_screensaver.py` nach `/config/scripts/` kopieren
+2. `ha_examples/package.yaml` als `/config/packages/tolino_screensaver.yaml` ablegen, Entity-IDs anpassen
+3. HA neu starten
 
-HA rendert ein Dashboard als Bild. Siehe [`ha_examples/package.yaml`](ha_examples/package.yaml).
+Die Automation ruft alle 15 Minuten `shell_command.tolino_screensaver` auf. Die Werte werden per
+Template als Base64-JSON übergeben, das Script braucht also keinen Token. Pillow ist im HA-Container
+vorhanden; als Schrift dient Roboto aus dem HA-Frontend.
 
-### Option B: Eigenes HTML-Template
-
-Nutze [`templates/screensaver.html`](templates/screensaver.html) als Vorlage und passe es an deine Entitäten an.
+Das Bild liegt unter `/config/www/tolino/screensaver.jpg` und ist im Browser unter
+`http://<ha-host>:8123/local/tolino/screensaver.jpg` abrufbar.
 
 ### Tolino-Auflösungen
 
 | Modell | Breite × Höhe |
 |---|---|
 | Vision 6/5 | 1264 × 1680 |
-| Shine 4/3 | 1072 × 1448 |
+| Shine 4/3, Shine 2 HD | 1072 × 1448 |
 | Page 2 | 758 × 1024 |
 | Epos 3 | 1440 × 1920 |
 
@@ -104,19 +119,23 @@ tolino/
 ├── config.sh       Konfiguration
 ├── update.sh       Einzelner Update-Zyklus
 ├── service.sh      Hintergrund-Service (Dauerschleife)
-└── install.sh      Einmal-Installation vom PC via ADB
-ha_examples/        Home Assistant Konfigurationsbeispiele
+├── boot.sh         Autostart (über Dienst tolinoboot)
+└── install.sh      Installation vom PC via ADB
+tools/
+└── patch_boot.py   Boot-Image patchen (Root-Dienste)
+ha_config/          Bild-Generator für Home Assistant
+ha_examples/        Home Assistant Package
 templates/          HTML-Vorlage für Screensaver-Bild
-```
-
-## Logs
-
-```bash
-adb shell cat /sdcard/tolino-screensaver/update.log
 ```
 
 ## Service stoppen
 
 ```bash
-adb shell 'kill $(cat /sdcard/tolino-screensaver/.service.pid)'
+cat > rootcmd.sh <<'EOF'
+kill $(cat /data/local/tmp/tolino-screensaver/.service.pid)
+EOF
+adb push rootcmd.sh /data/local/tmp/rootcmd.sh
+adb shell "setprop debug.rootcmd 0; setprop debug.rootcmd 1"
 ```
+
+Autostart dauerhaft abschalten: `adb shell rm /data/local/tmp/boot.sh`
