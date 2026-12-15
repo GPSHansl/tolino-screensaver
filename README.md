@@ -6,7 +6,7 @@ Getestet mit Tolino Shine 2 HD, Firmware 16.1.0.
 ## Ablauf
 
 ```
-Home Assistant erzeugt alle 15 min /config/www/tolino/screensaver.jpg
+Home Assistant erzeugt alle 2 min /config/www/tolino/screensaver.jpg
     ↓
 Tolino (Service als root, Intervall INTERVAL)
     ↓  WiFi an (falls aus), Bild per wget holen, WiFi wieder aus
@@ -67,6 +67,7 @@ Jedes Update weckt den schlafenden Tolino kurz, damit das neue Schlafbild gezeic
 
 | Intervall | Geschätzte Akkulaufzeit |
 |---|---|
+| 2 Minuten | nur am Ladekabel sinnvoll |
 | 1 Stunde | 3–5 Tage |
 | 6 Stunden | 1–2 Wochen |
 | Am Ladekabel | unbegrenzt |
@@ -96,7 +97,7 @@ Siehe [`ha_examples/package.yaml`](ha_examples/package.yaml):
 2. `ha_examples/package.yaml` als `/config/packages/tolino_screensaver.yaml` ablegen, Entity-IDs anpassen
 3. HA neu starten
 
-Die Automation ruft alle 15 Minuten `shell_command.tolino_screensaver` auf. Die Werte werden per
+Die Automation ruft alle 2 Minuten `shell_command.tolino_screensaver` auf. Die Werte werden per
 Template als Base64-JSON übergeben, das Script braucht also keinen Token. Pillow ist im HA-Container
 vorhanden; als Schrift dient Roboto aus dem HA-Frontend.
 

@@ -49,7 +49,7 @@ automation:
     description: "Generiert regelmaessig ein neues Screensaver-Bild fuer den Tolino"
     triggers:
       - trigger: time_pattern
-        minutes: "/15"
+        minutes: "/2"
       - trigger: homeassistant
         event: start
         id: start

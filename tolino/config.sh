@@ -38,10 +38,11 @@ REDRAW=1
 
 # --- Zeitplan ---
 # Update-Intervall in Sekunden
+#   120   = 2 Minuten (nur am Ladekabel sinnvoll)
 #   1800  = 30 Minuten
 #   3600  = 1 Stunde
 #   21600 = 6 Stunden (empfohlen fuer Akkubetrieb)
-INTERVAL=1800
+INTERVAL=120
 
 # --- WiFi ---
 # Timeout fuer WiFi-Verbindungsaufbau (Sekunden)
