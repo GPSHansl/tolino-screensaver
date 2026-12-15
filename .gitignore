@@ -2,3 +2,4 @@
 *.pid
 .screensaver_tmp.png
 __pycache__/
+android/build/

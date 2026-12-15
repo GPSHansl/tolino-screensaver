@@ -1,0 +1,41 @@
+name: Waker-APK bauen
+
+on:
+  push:
+    paths:
+      - "android/**"
+      - ".github/workflows/waker-apk.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      # Optional: Repo-Secrets WAKER_KEYSTORE_B64 (base64 der .keystore-Datei)
+      # und WAKER_KEYSTORE_PASS fuer gleichbleibende Signatur. Ohne Secrets
+      # wird bei jedem Lauf ein neuer Schluessel erzeugt (install.sh
+      # deinstalliert dann die alte App vor der Installation).
+      - name: Keystore aus Secret
+        env:
+          KS_B64: ${{ secrets.WAKER_KEYSTORE_B64 }}
+        if: env.KS_B64 != ''
+        run: |
+          echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/waker.keystore"
+          echo "KEYSTORE=$RUNNER_TEMP/waker.keystore" >> "$GITHUB_ENV"
+
+      - name: APK bauen
+        env:
+          KEYSTORE_PASS: ${{ secrets.WAKER_KEYSTORE_PASS }}
+        run: bash android/build.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tolino-waker-apk
+          path: android/build/tolino-waker.apk

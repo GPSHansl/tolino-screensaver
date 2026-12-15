@@ -71,6 +71,21 @@ done
 adb_ push "$(local_path "$SCRIPT_DIR/boot.sh")" /data/local/tmp/boot.sh > /dev/null
 adb_ shell "chmod 755 $TOLINO_DIR/*.sh /data/local/tmp/boot.sh; /system/bin/busybox --install -s $TOLINO_DIR/bin"
 
+# Waker-App (optional): APK aus android/build.sh oder dem GitHub-Actions-Build
+APK="${APK:-$SCRIPT_DIR/../android/build/tolino-waker.apk}"
+if [ -f "$APK" ]; then
+    echo "Installiere Waker-App ($APK)..."
+    out="$(adb_ install -r "$(local_path "$APK")" 2>&1 || true)"
+    if echo "$out" | grep -q INCONSISTENT_CERTIFICATES; then
+        echo "  anderer Signaturschluessel - deinstalliere alte Version"
+        adb_ uninstall de.gpshansl.tolinowaker > /dev/null
+        out="$(adb_ install "$(local_path "$APK")" 2>&1 || true)"
+    fi
+    echo "$out" | grep -q Success || { echo "FEHLER bei der App-Installation:"; echo "$out"; exit 1; }
+else
+    echo "Keine Waker-App gefunden ($APK) - Service nutzt Dauer-Wakelock"
+fi
+
 echo "Starte Service (laufende Instanz wird ersetzt)..."
 root_ "
 if [ -f $TOLINO_DIR/.service.pid ]; then

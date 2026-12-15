@@ -59,19 +59,43 @@ adb shell cat /data/local/tmp/tolino-screensaver/update.log
 `install.sh` legt die Skripte nach `/data/local/tmp/tolino-screensaver/`, `boot.sh` nach
 `/data/local/tmp/boot.sh` (Autostart) und startet den Service über `rootcmd`.
 
-## Akkuverbrauch
+## Akkuverbrauch und Waker-App
 
-Der Service hält dauerhaft einen partiellen Wakelock: Der Kernel geht nicht in den Deep Sleep,
-die CPU läuft im Leerlauf, der Bildschirm zeigt trotzdem das Schlafbild. Ein RTC-Weckalarm
-(`/sys/class/rtc/rtc0/wakealarm`) funktioniert auf dem Tolino nicht – der Android-Alarmtreiber
-überschreibt ihn beim Einschlafen mit seinem eigenen nächsten Termin.
-Jedes Update weckt den schlafenden Tolino kurz, damit das neue Schlafbild gezeichnet wird.
+Ein RTC-Weckalarm (`/sys/class/rtc/rtc0/wakealarm`) funktioniert auf dem Tolino nicht – der
+Android-Alarmtreiber überschreibt ihn beim Einschlafen mit dem nächsten Termin des AlarmManagers.
+Deshalb gibt es zwei Betriebsarten (`WAKE_MODE` in `config.sh`, Standard `auto`):
 
-| Intervall | Geschätzte Akkulaufzeit |
-|---|---|
-| 2 Minuten | nur am Ladekabel sinnvoll |
-| 1 Stunde | wenige Tage (Wakelock, nicht gemessen) |
-| Am Ladekabel | unbegrenzt |
+| Modus | Wie | Akku |
+|---|---|---|
+| `app` | Die App **Tolino Waker** (`android/`) stellt einen Alarm beim AlarmManager, weckt den Tolino und hält 20 s einen Wakelock. Der Service erkennt das fällige Update, hält währenddessen seinen eigenen Wakelock und lässt den Tolino danach wieder in den Tiefschlaf. | Tiefschlaf zwischen den Updates |
+| `wakelock` | Ohne App: der Service hält dauerhaft einen Wakelock, die CPU bleibt im Leerlauf wach. | deutlich höher |
+
+`auto` nimmt `app`, wenn die App installiert ist. Jedes Update weckt den schlafenden Tolino kurz,
+damit das neue Schlafbild gezeichnet wird; WLAN wird pro Update an- und wieder ausgeschaltet.
+Bei 2 Minuten Intervall bleibt das Ladekabel trotzdem die beste Lösung.
+
+### Waker-App bauen
+
+Ohne Gradle, nur mit Android-SDK (build-tools, eine Plattform) und JDK ≥ 11:
+
+```bash
+ANDROID_HOME=/pfad/zum/sdk JAVA_HOME=/pfad/zum/jdk android/build.sh
+# -> android/build/tolino-waker.apk, wird von install.sh mit installiert
+```
+
+Online: Der Workflow `.github/workflows/waker-apk.yml` baut die APK bei jedem Push auf `android/`
+(oder manuell über *Actions → Run workflow*) und lädt sie als Artefakt `tolino-waker-apk` hoch.
+Für eine gleichbleibende Signatur die Secrets `WAKER_KEYSTORE_B64` und `WAKER_KEYSTORE_PASS`
+setzen; sonst deinstalliert `install.sh` bei neuem Schlüssel die alte App vorher.
+Eine andere APK installieren: `APK=/pfad/tolino-waker.apk ./install.sh`.
+
+Steuerung von der Shell (macht `service.sh` beim Start selbst):
+
+```bash
+adb shell am startservice -n de.gpshansl.tolinowaker/.ControlService --ei interval 120
+adb shell am startservice -n de.gpshansl.tolinowaker/.ControlService --ez enabled false
+adb shell dumpsys alarm | grep -A2 tolinowaker    # nächster Weckruf
+```
 
 ## Konfiguration
 
@@ -84,6 +108,7 @@ Alle Einstellungen in [`tolino/config.sh`](tolino/config.sh):
 | `SCREENSAVER_DIR` / `SCREENSAVER_FILES` | Schlafbilder der Reader-App (`default_suspend*.jpg`) |
 | `REDRAW` | Tolino nach dem Update kurz wecken, damit das neue Bild erscheint |
 | `INTERVAL` | Update-Intervall in Sekunden |
+| `WAKE_MODE` | `auto`, `app` oder `wakelock` (siehe Akkuverbrauch) |
 | `WIFI_TIMEOUT` | Max. Wartezeit für WiFi-Verbindung |
 
 Die Reader-App liest `/data/data/de.telekom.epub/files/suspend*.jpg`. Das sind Symlinks auf
@@ -123,6 +148,9 @@ tolino/
 ├── service.sh      Hintergrund-Service (Dauerschleife)
 ├── boot.sh         Autostart (über Dienst tolinoboot)
 └── install.sh      Installation vom PC via ADB
+android/            Waker-App (weckt den Tolino per AlarmManager)
+├── build.sh        APK-Build ohne Gradle
+└── src/            Java-Quellen
 tools/
 └── patch_boot.py   Boot-Image patchen (Root-Dienste)
 ha_config/          Bild-Generator für Home Assistant

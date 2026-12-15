@@ -44,6 +44,13 @@ REDRAW=1
 #   21600 = 6 Stunden (empfohlen fuer Akkubetrieb)
 INTERVAL=120
 
+# Wie der Tolino zwischen den Updates wach wird:
+#   auto     = App "Tolino Waker" nutzen, wenn installiert, sonst wakelock
+#   app      = App weckt per AlarmManager, dazwischen echter Tiefschlaf
+#   wakelock = CPU bleibt dauerhaft wach (ohne App, braucht viel mehr Akku)
+WAKE_MODE=auto
+WAKER_PKG="de.gpshansl.tolinowaker"
+
 # --- WiFi ---
 # Timeout fuer WiFi-Verbindungsaufbau (Sekunden)
 WIFI_TIMEOUT=30
